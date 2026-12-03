@@ -5,6 +5,7 @@ from .bench_lookup import service as finder
 from .tolerance_gate import service as review
 from .certificate_events import service as signals
 from .replacement_slip import service as results
+from .weight_dispatch import service as dispatch_service
 from .domain import MARKET, FIELD_RULES
 from .primitives import Principal, Problem, RequestFrame, integer, key, moment, record, vector
 from .store import Store
@@ -50,8 +51,26 @@ class Desk:
     def lookup_many(self, request, actor):
         def responding(conn):
             catalog = versions.head(conn)
-            answer = [query(conn,catalog,record(message,'query'),actor) for message in vector(request.get('queries'),'queries',24)]
-            return {'edition':catalog.number,'decisions':answer}
+            messages = vector(request.get('queries'),'queries',24)
+            # Phase 1: validate and adjudicate every order. Guards run here, so a
+            # conflicting request id aborts the whole batch before any receipt write.
+            stages = [run_query(conn,catalog,record(message,'query'),actor) for message in messages]
+            # Phase 2: allocate the shared weight pool, then persist all receipts.
+            plan = dispatch_service.dispatch(stages)
+            view = dispatch_service.reconcile_plan(plan)
+            ledger = {entry['request']: entry for entry in view['assignments']}
+            decisions = []
+            for stage in stages:
+                claim = ledger.get(stage['frame'].request)
+                # An explicit dispatch record, even when no weight could be issued,
+                # so the status ledger can distinguish an unassigned order from a
+                # receipt produced before dispatch accounting existed.
+                receipt = {**stage['response'],
+                           'allocation': claim if claim is not None else dispatch_service.empty_claim(stage['frame'])}
+                results.persist(conn,stage['original'],stage['identity'],stage['signature'],
+                                stage['frame'],stage['terms'],stage['policy'],receipt)
+                decisions.append(receipt)
+            return {'edition':catalog.number,'decisions':decisions,'allocation':view}
         return self._write(responding)
 
     def bootstrap(self, plan):
@@ -76,7 +95,7 @@ class Desk:
         return self.store.healthy()
 
 
-def query(conn, catalog, request, actor):
+def run_query(conn, catalog, request, actor):
     event = RequestFrame.read(request,actor)
     if event.follows is not None and actor.name=='anonymous':
         raise Problem('CONVERSATION_REQUIRES_IDENTITY',status=401)
@@ -87,7 +106,15 @@ def query(conn, catalog, request, actor):
     now = signals.snapshot(conn,catalog,event.at)
     found = finder.retrieve(interpreted,catalog,event,now)
     decision = review.decide(found,now,event,interpreted)
-    return results.issue(conn,prior,identity,signature,event,interpreted,found,decision)
+    response = results.issue(conn,prior,identity,signature,event,interpreted,found,decision)
+    return {'frame':event,'terms':interpreted,'retrieval':found,'decision':decision,'policy':decision,
+            'response':response,'original':prior,'identity':identity,'signature':signature}
+
+
+def query(conn, catalog, request, actor):
+    stage = run_query(conn,catalog,request,actor)
+    return results.persist(conn,stage['original'],stage['identity'],stage['signature'],
+                           stage['frame'],stage['terms'],stage['policy'],stage['response'])
 
 
 def principal(role, identity=None):

@@ -101,11 +101,11 @@ class Postings:
         return board
 
 
-def rank_fuse(channels, cap):
+def rank_fuse(channels, cap=None):
     ledger = defaultdict(list)
     for label, raw in channels.items():
         ranked = sorted((name for name in raw if raw[name] > 0), key=lambda name: (-raw[name], name))
-        for rank, name in enumerate(ranked[:cap], 1):
+        for rank, name in enumerate(ranked if cap is None else ranked[:cap], 1):
             ledger[name].append((label, 1.0 / (28 + rank)))
     return {name: (sum(score for _, score in evidence), tuple(lane for lane, _ in evidence))
             for name, evidence in ledger.items()}

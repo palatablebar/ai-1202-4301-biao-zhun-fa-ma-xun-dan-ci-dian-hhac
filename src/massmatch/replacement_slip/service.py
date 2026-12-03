@@ -1,4 +1,5 @@
 from collections import Counter
+import sqlite3
 
 from .present import render
 from ..primitives import Problem, decode, fingerprint, stable
@@ -23,12 +24,24 @@ def guard(connection, owner, request, message):
 
 
 def issue(connection, original, owner, stamp, frame, terms, retrieval, policy):
-    response = render(frame,terms,retrieval,policy).summary()
+    return render(frame,terms,retrieval,policy).summary()
+
+
+def persist(connection, original, owner, stamp, frame, terms, policy, response):
     response_text = stable(response)
+    if original is not None and response_text == stable(original['result']):
+        return response
     if original is None:
-        connection.execute('''INSERT INTO served_requests(owner,request_id,input_stamp,edition,signal_head,question,response)
-            VALUES (?,?,?,?,?,?,?)''',(owner,frame.request,stamp,policy.edition,policy.signal_head,terms.original,response_text))
-    elif response_text != stable(original['result']):
+        try:
+            connection.execute('''INSERT INTO served_requests(owner,request_id,input_stamp,edition,signal_head,question,response)
+                VALUES (?,?,?,?,?,?,?)''',(owner,frame.request,stamp,policy.edition,policy.signal_head,terms.original,response_text))
+        except sqlite3.IntegrityError:
+            # A concurrent identical request already recorded this receipt.
+            existing = stored(connection,owner,frame.request)
+            if existing is not None and existing['input_stamp'] == stamp:
+                return response
+            raise Problem('REQUEST_ID_CONFLICT','request',409) from None
+    else:
         connection.execute('UPDATE served_requests SET edition=?,signal_head=?,question=?,response=? WHERE owner=? AND request_id=?',
                            (terms.edition,policy.signal_head,terms.original,response_text,owner,frame.request))
     return response
@@ -51,11 +64,39 @@ def reconcile(connection, capacity=150):
         if counts['considered'] != counts['eligible'] + counts['withheld']:
             raise RuntimeError('stored disposition does not reconcile')
         reasons.update(receipt['filters'])
+    allocation = allocation_ledger(receipts)
     return {'recent_receipts':len(receipts),'outcomes':dict(Counter(r['status'] for r in receipts)),
             'by_edition':dict(Counter(str(r['edition']) for r in receipts)),
             'observed_signal_head':max((r['signal_head'] for r in receipts),default=0),
             'uncovered':sum(not r['metrics']['query_coverage'] for r in receipts),
-            'reason_totals':dict(reasons),'certificate_freshness':inspect_certificates(receipts)}
+            'reason_totals':dict(reasons),'certificate_freshness':inspect_certificates(receipts),
+            'allocation':allocation}
+
+
+def allocation_ledger(receipts):
+    """Account for weights that were actually signed, not merely offered.
+    Cross-order uniqueness is guaranteed and tested at dispatch time; here each
+    stored receipt only carries its own order's assignment."""
+    issued = []
+    unassigned = 0
+    rush = matched_rush = 0
+    for receipt in receipts:
+        allocation = receipt.get('allocation')
+        if allocation is None:
+            continue
+        if allocation.get('rush'):
+            rush += 1
+        weight = allocation.get('weight')
+        if weight is None:
+            unassigned += 1
+            continue
+        if allocation.get('rush'):
+            matched_rush += 1
+        issued.append(weight)
+    return {'orders_with_dispatch':sum(1 for r in receipts if r.get('allocation') is not None),
+            'weights_issued':len(issued),'distinct_weights_issued':len(set(issued)),
+            'unassigned_orders':unassigned,
+            'rush_orders':rush,'rush_assigned':matched_rush}
 
 
 def inspect_certificates(recent):

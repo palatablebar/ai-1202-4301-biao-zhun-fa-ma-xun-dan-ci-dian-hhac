@@ -31,7 +31,9 @@ def retrieve(intent, edition, frame, live):
         lanes['prefix'] = index.secondary(intent.positive,permitted)
         stable_keys = lanes['lexical'].keys() | lanes['prefix'].keys()
         lanes['domain'] = domain_lane(index,intent,stable_keys)
-        fused = rank_fuse(lanes,max(16,frame.size*4))
+        # Recall must not be truncated by the display budget: every candidate that
+        # any lane can surface stays available for adjudication and dispatch.
+        fused = rank_fuse(lanes)
         for name,(rating,paths) in sorted(fused.items(),key=lambda pair:(-pair[1][0],pair[0])):
             match = index.matched(name,intent.positive)
             results.append(Hit(index.documents[name],rating,paths,match,edition.number))

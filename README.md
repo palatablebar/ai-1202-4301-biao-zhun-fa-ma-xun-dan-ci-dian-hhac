@@ -22,6 +22,10 @@ PYTHONPATH=src python3 -m massmatch status
 
 `bootstrap` 把随附数据写入空台账。`match-weights --input 文件` 读取一条 JSON 查询，`import`、`publish`、`rollback`、`signal` 接受同样的输入方式。`--input -` 从标准输入读取。请求结构见 [接口与数据说明](docs/SPEC.md)。
 
+## 批量配码推荐
+
+`POST /api/match-weights/batch` 在原检索与业务裁决之上做配码：每单从合规候选（证书有效、合成误差不超该单容限）中签发一枚首选砝码。查询可带布尔字段 `rush`，加急单优先、候选稀缺单其次、批次位置兜底；同一砝码一批内只签发给一单，落败订单回退后排合规候选。候选召回不受 `limit` 截断，后排合规件也参与配码。响应的 `allocation` 与各回执 `allocation` 字段、以及 `status` 的 `traffic.allocation` 都按实际配成结果记账，未配成订单显式给出 `NO_COMPLIANT_WEIGHT_AVAILABLE`。规则与边界情形见 [DEPTH](docs/DEPTH.md) 的 M8、TRAP-55 至 TRAP-57。
+
 ## 启动服务
 
 ```bash

@@ -132,6 +132,7 @@ class RequestFrame:
     size: int
     facts: dict
     follows: str | None
+    rush: bool = False
 
     @classmethod
     def read(cls, message, actor):
@@ -139,6 +140,9 @@ class RequestFrame:
         facts = record(message.get('facts', {}), 'facts')
         if len(facts) > 32:
             raise Problem('TOO_MANY_FACTS')
+        rush = message.get('rush', False)
+        if type(rush) is not bool:
+            raise Problem('BOOLEAN_REQUIRED', 'rush')
         return cls(
             actor,
             text(message.get('query'), 'query', 280, blank=prior is not None),
@@ -147,4 +151,5 @@ class RequestFrame:
             integer(message.get('limit', 5), 'limit', 1, 20),
             facts,
             key(prior, 'follows') if prior is not None else None,
+            rush,
         )

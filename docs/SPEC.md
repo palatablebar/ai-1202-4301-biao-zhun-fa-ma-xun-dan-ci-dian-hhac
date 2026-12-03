@@ -24,6 +24,37 @@
 
 `request` 是同一身份下的幂等键。`at` 使用 UTC Unix 秒，省略时取当前时间。`limit` 范围为 1 至 20。已验证身份可通过 `follows` 指向自己的上一条请求，查询词「还有呢」会沿用原问题，并读取当前词典、目录与授权。相同请求键不能用于不同的输入。批量查询发送到 `POST /api/match-weights/batch`，请求体为 `{"queries":[...]}`，最多 24 条，整批使用同一个发布版号。
 
+批量询单在检索与业务裁决之外还启用配码推荐：每单从合规候选中选出一枚首选砝码并签发。可选布尔字段 `rush` 标记加急单（缺省 `false`，非布尔值返回 `BOOLEAN_REQUIRED`）。
+
+| 字段 | JSON 类型 | 示例 | 说明 |
+|---|---|---|---|
+| `rush` | 布尔 | `true` | 加急单优先于普通单选取候选。 |
+
+## 配码推荐
+
+配码只在通过业务裁决的合规候选上进行：证书已失效或合成误差（`|bias| + uncertainty`）超过该单 `max_error_mg` 的候选不会进入任何订单的候选池。候选召回不受展示预算 `limit` 截断，秩融合保留全部有检索证据的候选，因此后排合规件同样参与配码，`limit` 只约束回执 `rows` 的渲染条数。
+
+整批按「加急优先、候选少者优先、批次位置兜底」的顺序逐单签发。每个订单从候选序列（公差余量由大到小）中取第一枚尚未被占用的砝码；同一砝码在一批内只能签发给一单，落败订单依次回退到其后合规候选。加急单因此优先拿到公差余量大的前排候选，而候选稀缺的普通单在同等紧迫度下先被服务，尽量配成。没有任何可签发砝码的订单记为未配成。
+
+批量响应在原 `decisions` 之外增加 `allocation` 汇总，每条 `decisions` 回执也带 `allocation` 字段：
+
+```json
+{
+  "summary": {"orders": 3, "assigned": 2, "unassigned": 1, "rush_orders": 1,
+               "rush_assigned": 1, "weights_issued": 2, "conflicts": 2},
+  "assignments": [
+    {"request": "rush-1", "rush": true, "weight": "desk-a", "candidate_rank": 1,
+     "tolerance_margin_mg": "0.08", "reason": "CERTIFIED"}
+  ],
+  "unassigned_requests": ["normal-3"],
+  "contested_weights": [
+    {"request": "normal-2", "weight": "desk-a", "held_by": "rush-1", "candidate_rank": 1}
+  ]
+}
+```
+
+未配成订单的回执 `allocation` 仍显式给出，`weight` 为 `null` 且 `reason` 为 `NO_COMPLIANT_WEIGHT_AVAILABLE`。`GET /api/state` 的 `traffic.allocation` 按实际签发结果汇总订单数、签发砝码数（含去重数）、未配成订单数与加急单配成数，而不是按仅仅展示过的候选记账。
+
 | 请求字段 | JSON 类型 | 示例 |
 |---|---|---|
 | `nominal_g` | 字符串 | `"10"` |

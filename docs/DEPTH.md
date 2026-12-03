@@ -13,6 +13,7 @@
 | M5 | 业务裁决 | 把候选裁决为可接受或排除，记录业务依据和必要的数值。 | `src/massmatch/tolerance_gate/service.py`、`src/massmatch/tolerance_gate/gate_rules.py` | `tests/test_policy.py` |
 | M6 | 线上事件 | 把停用、授权、观测和预约事件绑定在对象修订与生效时刻上。 | `src/massmatch/certificate_events/service.py`、`src/massmatch/certificate_events/fold.py` | `tests/test_events.py` |
 | M7 | 响应记录 | 记载查询序号与裁决，产生可对账的结果及操作证据。 | `src/massmatch/replacement_slip/service.py`、`src/massmatch/replacement_slip/present.py` | `tests/test_receipt.py` |
+| M8 | 配码推荐 | 批量内按加急与候选稀缺度排序，为每单签发一枚未被占用的合规砝码。 | `src/massmatch/weight_dispatch/service.py`、`src/massmatch/weight_dispatch/allocate.py` | `tests/test_dispatch.py` |
 
 ## 运行约束与回归验证
 
@@ -28,5 +29,8 @@
 | TRAP-50 | 两条召回路径分数级差过大 | 采用秩融合，缩放后排序一致 | `src/massmatch/bench_lookup/postings.py` | `tests/test_recall.py::TestRecall::test_rank_fusion_is_invariant_under_channel_scaling` |
 | TRAP-53 | 同批次其余请求有不同长度 | 按请求独立构造和裁决候选 | `src/massmatch/replacement_slip/service.py` | `tests/test_receipt.py::TestReceipt::test_mixed_batch_matches_single_request` |
 | TRAP-54 | 词典更新时旧检索条目被复用 | 联动更新各阶段版本与输入指纹 | `src/massmatch/mass_editions/service.py` | `tests/test_receipt.py::TestReceipt::test_revision_invalidates_every_stage_and_returns_from_new_process` |
+| TRAP-55 | 多单争用同一砝码 | 同批每枚砝码只签发给一单，落败订单回退下一合规候选，未配成显式记账 | `src/massmatch/weight_dispatch/allocate.py` | `tests/test_dispatch.py::TestDispatch::test_a_weight_is_signed_to_only_one_order` |
+| TRAP-56 | 展示预算截断后排合规件 | 召回秩融合不按 `limit` 截断，全部合规候选参与配码 | `src/massmatch/bench_lookup/service.py`、`src/massmatch/bench_lookup/postings.py` | `tests/test_dispatch.py::TestDispatch::test_back_row_compliant_candidates_join_dispatch_beyond_display_limit` |
+| TRAP-57 | 加急单与稀缺单的配码次序 | 加急优先、候选少者优先、批次位置兜底 | `src/massmatch/weight_dispatch/allocate.py` | `tests/test_dispatch.py::TestAllocationEngine::test_service_order_is_urgency_then_scarcity_then_position` |
 
 变动的完整示例在 `sample_data/certificate-feed.json`。依次执行登记、发布、正常查询、线上事件、退化查询、增量发布及回滚，由 `demo` 在独立台账重放。
